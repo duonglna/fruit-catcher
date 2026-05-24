@@ -10,6 +10,7 @@ const mouthStateEl = document.getElementById("mouthState") as HTMLElement;
 const startOverlay = document.getElementById("startOverlay") as HTMLElement;
 const gameOverOverlay = document.getElementById("gameOverOverlay") as HTMLElement;
 const finalScoreEl = document.getElementById("finalScore") as HTMLElement;
+const timerEl = document.getElementById("timer") as HTMLElement;
 const startBtn = document.getElementById("startBtn") as HTMLButtonElement;
 const restartBtn = document.getElementById("restartBtn") as HTMLButtonElement;
 
@@ -35,6 +36,9 @@ let spawnTimer = 0;
 let spawnInterval = 55;
 let animationId = 0;
 let frameCount = 0;
+let gameTimeLeft = 120; // 2 minutes
+let countdownActive = false;
+let countdownLeft = 0;
 let catcherX = 0;
 let catcherY = 0;
 const CATCHER_RADIUS_OPEN = 55;
@@ -61,6 +65,7 @@ function rem(a: number, b: number, c: number, d: number, val: number) {
 // ─── Floating texts ───
 let floatingTexts: { x: number; y: number; text: string; color: string; life: number }[] = [];
 let shakeAmount = 0;
+let lastTime = 0;
 
 // ─── Canvas ───
 function resizeCanvas() {
@@ -164,6 +169,11 @@ function catcherRadius() {
 function updateUI() {
   scoreEl.textContent = `🍎 ${score}`;
   livesEl.textContent = "❤️".repeat(lives) + "🖤".repeat(Math.max(0, 3 - lives));
+  const mins = Math.floor(gameTimeLeft / 60);
+  const secs = gameTimeLeft % 60;
+  timerEl.textContent = `⏱ ${mins}:${secs.toString().padStart(2, "0")}`;
+  if (gameTimeLeft <= 30) timerEl.style.color = "#ff6b6b";
+  else timerEl.style.color = "#8cd5ff";
   if (mouthOpen) {
     mouthStateEl.textContent = "😮 ĐANG HÁ MIỆNG!";
     mouthStateEl.className = "open";
