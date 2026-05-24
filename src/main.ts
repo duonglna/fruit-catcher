@@ -28,12 +28,16 @@ let gameActive = false;
 let score = 0;
 let lives = 3;
 let mouthOpen = false;
+let mouthX = 0.5; // normalized 0-1 (already flipped)
 let items: FallingItem[] = [];
 let spawnTimer = 0;
-let spawnInterval = 50; // frames between spawns, decreases over time
-let baseSpeed = 1.8;
+let spawnInterval = 55;
 let animationId = 0;
 let frameCount = 0;
+let catcherX = 0;
+let catcherY = 0;
+const CATCHER_RADIUS_OPEN = 55;
+const CATCHER_RADIUS_CLOSED = 25;
 
 const FRUITS = [
   { emoji: "🍎", color: "#ff3b30", points: 10 },
@@ -45,30 +49,30 @@ const FRUITS = [
   { emoji: "🍒", color: "#ff2d55", points: 15 },
   { emoji: "🥝", color: "#a0d84e", points: 15 },
 ];
-const BOMB = { emoji: "💣", color: "#333" };
 
 const MOUTH_THRESHOLD = 0.025;
-const CATCHER_HEIGHT = 160; // height of catch zone at bottom
-function clamp(min: number, vw: number, max: number) {
-  const v = Math.min(window.innerWidth, window.innerHeight);
-  return Math.max(min, Math.min(max, v * vw / 100));
+
+// ─── Helpers ───
+function rem(a: number, b: number, c: number, d: number, val: number) {
+  return c + ((val - a) / (b - a)) * (d - c);
 }
 
-// ─── Animation Helpers ───
+// ─── Floating texts ───
 let floatingTexts: { x: number; y: number; text: string; color: string; life: number }[] = [];
 let shakeAmount = 0;
 
-// ─── Canvas Setup ───
+// ─── Canvas ───
 function resizeCanvas() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
+  catcherY = canvas.height * 0.82;
 }
 resizeCanvas();
 window.addEventListener("resize", resizeCanvas);
 
-// ─── MediaPipe Init ───
+// ─── MediaPipe ───
 async function initFaceLandmarker() {
-  mouthStateEl.textContent = "⏳ Đang tải model...";
+  mouthStateEl.textContent = "⏳ Đang tải...";
   const vision = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
   );
@@ -86,8 +90,6 @@ async function initFaceLandmarker() {
     outputFaceBlendshapes: false,
     outputFacialTransformationMatrixes: false,
   });
-  mouthStateEl.textContent = "😐 Ngậm miệng";
-  mouthStateEl.className = "closed";
 }
 
 // ─── Camera ───
@@ -100,81 +102,69 @@ async function startCamera() {
   await webcam.play();
 }
 
-function stopCamera() {
-  if (stream) {
-    stream.getTracks().forEach(t => t.stop());
-    stream = null;
-  }
-}
-
 // ─── Mouth Detection ───
-function detectMouth(): { open: boolean; x: number; y: number } {
-  if (!faceLandmarker || webcam.readyState < 2) return { open: false, x: 0.5, y: 0.5 };
-
+function detectMouth() {
+  if (!faceLandmarker || webcam.readyState < 2) {
+    mouthOpen = false;
+    return;
+  }
   const ts = performance.now();
   const result = faceLandmarker.detectForVideo(webcam, ts);
-
   if (!result.faceLandmarks || result.faceLandmarks.length === 0) {
-    return { open: false, x: 0.5, y: 0.5 };
+    mouthOpen = false;
+    return;
   }
-
   const lm = result.faceLandmarks[0];
-  // Landmarks: 13=upper lip, 14=lower lip
   const upperLip = lm[13];
   const lowerLip = lm[14];
-
   const mouthHeight = Math.abs(upperLip.y - lowerLip.y);
-  return {
-    open: mouthHeight > MOUTH_THRESHOLD,
-    x: (upperLip.x + lowerLip.x) / 2,
-    y: (upperLip.y + lowerLip.y) / 2,
-  };
+  mouthOpen = mouthHeight > MOUTH_THRESHOLD;
+  // Flip X because webcam is mirrored (scaleX(-1))
+  mouthX = 1 - (upperLip.x + lowerLip.x) / 2;
 }
 
-// ─── Spawn Items ───
+// ─── Spawn ───
 function spawnItem() {
-  const isBomb = Math.random() < 0.25 + frameCount * 0.0003; // more bombs over time
+  const isBomb = Math.random() < 0.2 + frameCount * 0.0003;
+  const margin = 80;
   if (isBomb) {
     items.push({
-      x: Math.random() * (canvas.width - 120) + 60,
-      y: -60,
-      radius: 35,
-      speed: baseSpeed + Math.random() * 1.5 + frameCount * 0.003,
-      emoji: BOMB.emoji,
-      color: BOMB.color,
+      x: Math.random() * (canvas.width - margin * 2) + margin,
+      y: -50,
+      radius: 40,
+      speed: 1.8 + Math.random() * 2 + frameCount * 0.004,
+      emoji: "💣",
+      color: "#4a4a4a",
       isBomb: true,
     });
   } else {
-    const fruit = FRUITS[Math.floor(Math.random() * FRUITS.length)];
+    const f = FRUITS[Math.floor(Math.random() * FRUITS.length)];
     items.push({
-      x: Math.random() * (canvas.width - 120) + 60,
-      y: -60,
-      radius: 38,
-      speed: baseSpeed + Math.random() * 1.5 + frameCount * 0.003,
-      emoji: fruit.emoji,
-      color: fruit.color,
+      x: Math.random() * (canvas.width - margin * 2) + margin,
+      y: -50,
+      radius: 42,
+      speed: 1.8 + Math.random() * 2 + frameCount * 0.004,
+      emoji: f.emoji,
+      color: f.color,
       isBomb: false,
     });
   }
 }
 
-// ─── Collision Check ───
-function checkCollision(item: FallingItem): boolean {
-  if (!mouthOpen) return false;
-  const catcherY = canvas.height - CATCHER_HEIGHT;
-  // Item reaches bottom catch zone
-  return item.y + item.radius >= catcherY && item.y - item.radius <= canvas.height;
+// ─── Collision ───
+function catcherRadius() {
+  return mouthOpen ? CATCHER_RADIUS_OPEN : CATCHER_RADIUS_CLOSED;
 }
 
-// ─── Update UI ───
+// ─── UI ───
 function updateUI() {
   scoreEl.textContent = `🍎 ${score}`;
   livesEl.textContent = "❤️".repeat(lives) + "🖤".repeat(Math.max(0, 3 - lives));
   if (mouthOpen) {
-    mouthStateEl.textContent = "😮 Há miệng - SẴN SÀNG ĐỚP!";
+    mouthStateEl.textContent = "😮 ĐANG HÁ MIỆNG!";
     mouthStateEl.className = "open";
   } else {
-    mouthStateEl.textContent = "😐 Ngậm miệng - NÉ BOM";
+    mouthStateEl.textContent = "😐 Ngậm miệng";
     mouthStateEl.className = "closed";
   }
 }
@@ -182,150 +172,159 @@ function updateUI() {
 // ─── Game Loop ───
 function gameLoop() {
   if (!gameActive) return;
-
   frameCount++;
+
+  detectMouth();
   updateUI();
 
-  // Detect mouth
-  const mouth = detectMouth();
-  mouthOpen = mouth.open;
+  // Smooth catcher position
+  const targetX = mouthX * canvas.width;
+  catcherX += (targetX - catcherX) * 0.25;
 
-  // Spawn timer
+  // Spawn
   spawnTimer++;
-  const interval = Math.max(12, spawnInterval - frameCount * 0.15);
+  const interval = Math.max(14, spawnInterval - frameCount * 0.12);
   if (spawnTimer >= interval) {
     spawnTimer = 0;
     spawnItem();
   }
 
-  // Draw background
+  // Background
   ctx.fillStyle = "#0a0f1a";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Draw stars for fun
-  ctx.fillStyle = "rgba(255,255,255,0.15)";
-  for (let i = 0; i < 40; i++) {
-    const sx = (i * 97 + frameCount * 0.1) % canvas.width;
+  // Stars
+  ctx.fillStyle = "rgba(255,255,255,0.12)";
+  for (let i = 0; i < 36; i++) {
+    const sx = (i * 97 + frameCount * 0.06) % canvas.width;
     const sy = (i * 137) % canvas.height;
-    ctx.fillRect(sx, sy, 2, 2);
+    ctx.fillRect(sx, sy, 1.5, 1.5);
   }
 
-  // Draw catch zone at bottom
-  const catcherY = canvas.height - CATCHER_HEIGHT;
-  const catcherAlpha = mouthOpen ? 0.25 : 0.05;
-  const catcherColors = mouthOpen
-    ? ["rgba(255,200,0,0.1)", "rgba(255,150,0,0.15)"]
-    : ["rgba(100,100,100,0.05)", "rgba(80,80,80,0.08)"];
-  const grad = ctx.createLinearGradient(0, catcherY, 0, canvas.height);
-  grad.addColorStop(0, catcherColors[0]);
-  grad.addColorStop(1, catcherColors[1]);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, catcherY, canvas.width, CATCHER_HEIGHT);
+  // ─── Draw catcher (mouth) ───
+  const cr = catcherRadius();
+  const catcherColor = mouthOpen ? "rgba(255,180,30,0.45)" : "rgba(100,100,100,0.2)";
+  const catcherBorder = mouthOpen ? "#ffb830" : "#555";
 
-  // Draw catch zone border
-  ctx.strokeStyle = mouthOpen ? "rgba(255,180,0,0.6)" : "rgba(255,255,255,0.08)";
-  ctx.lineWidth = mouthOpen ? 4 : 1;
-  ctx.setLineDash(mouthOpen ? [10, 6] : [20, 20]);
-  ctx.beginPath();
-  ctx.moveTo(0, catcherY);
-  ctx.lineTo(canvas.width, catcherY);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Mouth open indicator text
+  // Glow when mouth open
   if (mouthOpen) {
-    ctx.fillStyle = "rgba(255,200,0,0.5)";
-    ctx.font = `bold ${clamp(16, 4, 24)}px Inter, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.fillText("HÁ MIỆNG ĐỚP NGAY!", canvas.width / 2, catcherY - 10);
+    const glow = ctx.createRadialGradient(catcherX, catcherY, cr * 0.5, catcherX, catcherY, cr * 2.2);
+    glow.addColorStop(0, "rgba(255,200,0,0.25)");
+    glow.addColorStop(0.5, "rgba(255,150,0,0.1)");
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(catcherX, catcherY, cr * 2.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Update & draw items
+  // Catcher circle
+  ctx.fillStyle = catcherColor;
+  ctx.beginPath();
+  ctx.arc(catcherX, catcherY, cr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = catcherBorder;
+  ctx.lineWidth = mouthOpen ? 3 : 1.5;
+  ctx.stroke();
+
+  // Mouth emoji on catcher
+  ctx.font = `${cr * 1.1}px serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(mouthOpen ? "😮" : "😐", catcherX, catcherY);
+
+  // ─── Update & draw items ───
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     item.y += item.speed;
 
-    // Draw item shadow
-    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    // Shadow
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
     ctx.beginPath();
     ctx.arc(item.x + 3, item.y + 3, item.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw item glow
-    const glowColor = item.isBomb ? "rgba(255,50,50,0.2)" : `${item.color}33`;
-    const glowGrad = ctx.createRadialGradient(item.x, item.y, item.radius * 0.5, item.x, item.y, item.radius * 1.8);
-    glowGrad.addColorStop(0, glowColor);
+    // Glow
+    const glowCol = item.isBomb ? "rgba(255,40,40,0.18)" : `${item.color}44`;
+    const glowGrad = ctx.createRadialGradient(item.x, item.y, item.radius * 0.5, item.x, item.y, item.radius * 2);
+    glowGrad.addColorStop(0, glowCol);
     glowGrad.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = glowGrad;
     ctx.beginPath();
-    ctx.arc(item.x, item.y, item.radius * 1.8, 0, Math.PI * 2);
+    ctx.arc(item.x, item.y, item.radius * 2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw item circle
-    ctx.fillStyle = item.isBomb ? "#2a1a1a" : "#1a1a2e";
+    // Circle bg
+    ctx.fillStyle = item.isBomb ? "#1f1212" : "#13182a";
     ctx.beginPath();
     ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = item.color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Draw emoji BIG & CLEAR
-    ctx.font = `${item.radius * 1.3}px serif`;
+    // EMOJI - big and clear
+    ctx.font = `${item.radius * 1.4}px serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(item.emoji, item.x, item.y + 1);
 
-    // Check collision
-    if (item.y + item.radius >= canvas.height) {
+    // ─── Collision check ───
+    const dist = Math.hypot(item.x - catcherX, item.y - catcherY);
+    const hitDist = item.radius + cr * 0.8;
+
+    if (dist < hitDist) {
       if (mouthOpen) {
         if (item.isBomb) {
-          // Bomb caught!
           lives--;
-          shakeAmount = 20;
-          floatingTexts.push({ x: item.x, y: item.y, text: "💥 -1 MẠNG!", color: "#ff3333", life: 50 });
-          if (lives <= 0) {
-            gameOver();
-            return;
-          }
+          shakeAmount = 22;
+          floatingTexts.push({ x: item.x, y: item.y, text: "💥 -1 MẠNG!", color: "#ff3333", life: 55 });
+          if (lives <= 0) { gameOver(); return; }
         } else {
-          // Fruit caught!
-          const fruit = FRUITS.find(f => f.emoji === item.emoji) || FRUITS[0];
-          score += fruit.points;
-          floatingTexts.push({ x: item.x, y: item.y, text: `+${fruit.points}`, color: "#ffd966", life: 40 });
+          const f = FRUITS.find(fr => fr.emoji === item.emoji) || FRUITS[0];
+          score += f.points;
+          floatingTexts.push({ x: item.x, y: item.y, text: `+${f.points}`, color: "#ffd966", life: 40 });
         }
-      } else {
-        // Mouth closed, item passes safely
-        if (!item.isBomb) {
-          floatingTexts.push({ x: item.x, y: item.y, text: "😐", color: "#888888", life: 30 });
-        }
+        items.splice(i, 1);
+        continue;
+      }
+    }
+
+    // Off screen
+    if (item.y > canvas.height + 60) {
+      if (!item.isBomb) {
+        floatingTexts.push({ x: item.x, y: canvas.height - 20, text: "😢", color: "#888", life: 30 });
       }
       items.splice(i, 1);
     }
   }
 
-  // Draw floating texts
+  // Floating texts
   for (let i = floatingTexts.length - 1; i >= 0; i--) {
     const ft = floatingTexts[i];
-    ft.y -= 1.5;
+    ft.y -= 1.8;
     ft.life--;
-    const alpha = Math.max(0, ft.life / 50);
+    if (ft.life <= 0) { floatingTexts.splice(i, 1); continue; }
+    const a = ft.life / 55;
     ctx.fillStyle = ft.color.startsWith("rgba")
-      ? ft.color.replace(/[\d.]+\)$/, `${alpha.toFixed(2)})`)
-      : ft.color.replace(")", `,${alpha.toFixed(2)})`).replace("rgb", "rgba");
-    ctx.font = `bold ${clamp(18, 5, 28)}px Inter, sans-serif`;
+      ? ft.color.replace(/[\d.]+\)$/, `${a.toFixed(2)})`)
+      : `rgba(${ft.color.slice(1)},${a.toFixed(2)})`.replace("#", "");
+    // Simplify: just use the color with alpha overlay
+    ctx.globalAlpha = Math.max(0, a);
+    ctx.fillStyle = ft.color;
+    ctx.font = `bold 26px Inter, sans-serif`;
     ctx.textAlign = "center";
     ctx.fillText(ft.text, ft.x, ft.y);
-    if (ft.life <= 0) floatingTexts.splice(i, 1);
+    ctx.globalAlpha = 1;
   }
 
-  // Shake effect
-  if (shakeAmount > 0) shakeAmount *= 0.85;
+  // Shake
+  if (shakeAmount > 0) shakeAmount *= 0.84;
 
   animationId = requestAnimationFrame(gameLoop);
 }
 
-// ─── Start / Restart ───
+// ─── Start / Game Over ───
 async function startGame() {
   score = 0;
   lives = 3;
@@ -334,6 +333,9 @@ async function startGame() {
   spawnTimer = 0;
   frameCount = 0;
   shakeAmount = 0;
+  mouthX = 0.5;
+  catcherX = canvas.width / 2;
+  resizeCanvas();
   gameActive = true;
   updateUI();
   startOverlay.classList.add("hidden");
@@ -348,7 +350,6 @@ function gameOver() {
   gameOverOverlay.classList.remove("hidden");
 }
 
-// ─── Event Listeners ───
 startBtn.addEventListener("click", startGame);
 restartBtn.addEventListener("click", startGame);
 
@@ -361,6 +362,6 @@ restartBtn.addEventListener("click", startGame);
     mouthStateEl.className = "closed";
   } catch (err) {
     console.error(err);
-    mouthStateEl.textContent = "❌ Lỗi camera/model";
+    mouthStateEl.textContent = "❌ Lỗi";
   }
 })();
