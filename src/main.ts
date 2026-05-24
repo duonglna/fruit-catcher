@@ -49,6 +49,10 @@ const BOMB = { emoji: "💣", color: "#333" };
 
 const MOUTH_THRESHOLD = 0.025;
 const CATCHER_HEIGHT = 160; // height of catch zone at bottom
+function clamp(min: number, vw: number, max: number) {
+  const v = Math.min(window.innerWidth, window.innerHeight);
+  return Math.max(min, Math.min(max, v * vw / 100));
+}
 
 // ─── Animation Helpers ───
 let floatingTexts: { x: number; y: number; text: string; color: string; life: number }[] = [];
@@ -88,7 +92,10 @@ async function initFaceLandmarker() {
 
 // ─── Camera ───
 async function startCamera() {
-  stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+    audio: false,
+  });
   webcam.srcObject = stream;
   await webcam.play();
 }
@@ -228,7 +235,7 @@ function gameLoop() {
   // Mouth open indicator text
   if (mouthOpen) {
     ctx.fillStyle = "rgba(255,200,0,0.5)";
-    ctx.font = "bold 20px Inter, sans-serif";
+    ctx.font = `bold ${clamp(16, 4, 24)}px Inter, sans-serif`;
     ctx.textAlign = "center";
     ctx.fillText("HÁ MIỆNG ĐỚP NGAY!", canvas.width / 2, catcherY - 10);
   }
@@ -302,9 +309,11 @@ function gameLoop() {
     const ft = floatingTexts[i];
     ft.y -= 1.5;
     ft.life--;
-    const alpha = ft.life / 50;
-    ctx.fillStyle = ft.color.replace(")", `,${alpha})`).replace("rgb", "rgba");
-    ctx.font = "bold 24px Inter, sans-serif";
+    const alpha = Math.max(0, ft.life / 50);
+    ctx.fillStyle = ft.color.startsWith("rgba")
+      ? ft.color.replace(/[\d.]+\)$/, `${alpha.toFixed(2)})`)
+      : ft.color.replace(")", `,${alpha.toFixed(2)})`).replace("rgb", "rgba");
+    ctx.font = `bold ${clamp(18, 5, 28)}px Inter, sans-serif`;
     ctx.textAlign = "center";
     ctx.fillText(ft.text, ft.x, ft.y);
     if (ft.life <= 0) floatingTexts.splice(i, 1);
