@@ -28,7 +28,8 @@ let gameActive = false;
 let score = 0;
 let lives = 3;
 let mouthOpen = false;
-let mouthX = 0.5; // normalized 0-1 (already flipped)
+let mouthX = 0.5; // normalized 0-1 (already flipped), for catcher horizontal
+let mouthY = 0.5; // normalized 0-1, for catcher vertical
 let items: FallingItem[] = [];
 let spawnTimer = 0;
 let spawnInterval = 55;
@@ -121,6 +122,9 @@ function detectMouth() {
   mouthOpen = mouthHeight > MOUTH_THRESHOLD;
   // Flip X because webcam is mirrored (scaleX(-1))
   mouthX = 1 - (upperLip.x + lowerLip.x) / 2;
+  // Map mouth Y to screen: face landmarks are ~0.2-0.8 range, map to 0.3-0.85 on screen
+  const rawY = (upperLip.y + lowerLip.y) / 2;
+  mouthY = rem(0.25, 0.75, 0.15, 0.85, rawY);
 }
 
 // ─── Spawn ───
@@ -177,9 +181,11 @@ function gameLoop() {
   detectMouth();
   updateUI();
 
-  // Smooth catcher position
+  // Smooth catcher position (both X and Y)
   const targetX = mouthX * canvas.width;
+  const targetY = mouthY * canvas.height;
   catcherX += (targetX - catcherX) * 0.25;
+  catcherY += (targetY - catcherY) * 0.25;
 
   // Spawn
   spawnTimer++;
@@ -334,7 +340,9 @@ async function startGame() {
   frameCount = 0;
   shakeAmount = 0;
   mouthX = 0.5;
+  mouthY = 0.5;
   catcherX = canvas.width / 2;
+  catcherY = canvas.height * 0.5;
   resizeCanvas();
   gameActive = true;
   updateUI();
