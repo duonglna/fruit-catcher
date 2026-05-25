@@ -39,6 +39,7 @@ let frameCount = 0;
 let gameTimeLeft = 120; // 2 minutes
 let countdownActive = false;
 let countdownLeft = 0;
+let countdownStart = 0;
 let catcherX = 0;
 let catcherY = 0;
 const CATCHER_RADIUS_OPEN = 55;
@@ -184,8 +185,44 @@ function updateUI() {
 }
 
 // ─── Game Loop ───
-function gameLoop() {
+function gameLoop(now: number) {
   if (!gameActive) return;
+
+  // 3-second countdown before game starts
+  if (countdownActive) {
+    const elapsed = (now - countdownStart) / 1000;
+    countdownLeft = Math.max(0, 3 - elapsed);
+    if (countdownLeft <= 0) {
+      countdownActive = false;
+      lastTime = now;
+    }
+    // Draw countdown overlay
+    ctx.fillStyle = "#0a0f1a";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ffd966";
+    ctx.font = `bold ${clamp(60, 18, 100)}px Inter, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (countdownLeft > 0) {
+      ctx.fillText(Math.ceil(countdownLeft).toString(), canvas.width / 2, canvas.height / 2);
+    } else {
+      ctx.fillText("GO!", canvas.width / 2, canvas.height / 2);
+    }
+    animationId = requestAnimationFrame(gameLoop);
+    return;
+  }
+
+  // Update timer (1 second steps)
+  const dt = now - lastTime;
+  if (dt >= 1000) {
+    lastTime = now;
+    gameTimeLeft--;
+    if (gameTimeLeft <= 0) {
+      gameOver();
+      return;
+    }
+  }
+
   frameCount++;
 
   detectMouth();
@@ -349,6 +386,11 @@ async function startGame() {
   spawnTimer = 0;
   frameCount = 0;
   shakeAmount = 0;
+  gameTimeLeft = 120;
+  countdownActive = true;
+  countdownLeft = 3;
+  countdownStart = performance.now();
+  lastTime = 0;
   mouthX = 0.5;
   mouthY = 0.5;
   catcherX = canvas.width / 2;
